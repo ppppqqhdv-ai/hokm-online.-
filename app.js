@@ -1,5 +1,5 @@
 
-const socket=io(window.location.origin);
+const socket=io(window.location.origin,{transports:["polling"]});
 
 socket.on("connect",()=>toast("اتصال به سرور برقرار شد."));
 socket.on("connect_error", (err) => toast("خطای اتصال: " + err.message));
