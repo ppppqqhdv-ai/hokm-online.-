@@ -2,7 +2,7 @@
 const socket=io(window.location.origin);
 
 socket.on("connect",()=>toast("اتصال به سرور برقرار شد."));
-socket.on("disconnect",()=>toast("اتصال به سرور قطع شد."));
+socket.on("connect_error", (err) => toast("خطای اتصال: " + err.message));
 const $=id=>document.getElementById(id);
 let state=null, myHand=[];
 function show(id){["lobby","waiting","game"].forEach(x=>$(x).classList.toggle("hidden",x!==id));}
