@@ -15,7 +15,6 @@ $("backBtn").onclick=()=>show("lobby");
 document.querySelectorAll("[data-suit]").forEach(b=>b.onclick=()=>socket.emit("choose-trump",b.dataset.suit));
 $("nextRound").onclick=()=>socket.emit("next-round");
 socket.on("error-message",toast);
-socket.on("connect_error",()=>toast("اتصال به سرور برقرار نشد."));
 socket.on("state",s=>{
   state=s;myHand=s.hand||[];
   if(s.phase==="waiting"){
