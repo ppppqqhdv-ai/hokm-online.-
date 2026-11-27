@@ -1,151 +1,274 @@
-
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
 const crypto = require("crypto");
+const path = require("path");
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  transports: ["polling", "websocket"],
-  pingTimeout: 30000,
+  transports: ["websocket", "polling"],
   pingInterval: 25000,
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
-  }
+  pingTimeout: 20000,
+  cors: { origin: true, methods: ["GET", "POST"] }
 });
-app.use(express.static(__dirname));
 
+app.use(express.static(path.join(__dirname)));
+app.get("/health", (_req, res) => res.json({ ok: true, service: "hokm-online" }));
+
+const PORT = process.env.PORT || 3000;
 const rooms = new Map();
-const suits = ["♠", "♥", "♦", "♣"];
-const ranks = ["2","3","4","5","6","7","8","9","10","J","Q","K","A"];
-const rankValue = Object.fromEntries(ranks.map((r,i)=>[r,i]));
+const SUITS = ["♠", "♥", "♦", "♣"];
+const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+const VALUE = Object.fromEntries(RANKS.map((r, i) => [r, i]));
 
+function makeCode() {
+  let code;
+  do { code = crypto.randomBytes(3).toString("hex").toUpperCase(); }
+  while (rooms.has(code));
+  return code;
+}
+function makeToken() { return crypto.randomBytes(24).toString("hex"); }
 function shuffledDeck() {
-  const deck = suits.flatMap(s => ranks.map(r => ({ suit:s, rank:r, id:r+s })));
-  for (let i=deck.length-1;i>0;i--) {
-    const j=Math.floor(Math.random()*(i+1));
-    [deck[i],deck[j]]=[deck[j],deck[i]];
+  const deck = SUITS.flatMap(suit => RANKS.map(rank => ({ suit, rank, id: rank + suit })));
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [deck[i], deck[j]] = [deck[j], deck[i]];
   }
   return deck;
 }
-function roomCode() { return crypto.randomBytes(3).toString("hex").toUpperCase(); }
-function publicState(room) {
+function safeName(value) {
+  const name = String(value || "بازیکن").trim().slice(0, 18);
+  return name || "بازیکن";
+}
+function teamOf(seat) { return seat % 2; }
+
+function stateFor(room, seat) {
   return {
     code: room.code,
-    players: room.players.map((p,i)=>({seat:i,name:p.name,connected:!!p.socketId})),
+    players: room.players.map((p, i) => ({
+      seat: i,
+      name: p ? p.name : "",
+      connected: !!(p && p.socketId)
+    })),
     phase: room.phase,
-    dealer: room.dealer,
+    host: room.host,
+    mySeat: seat,
+    hakem: room.hakem,
     turn: room.turn,
     trump: room.trump,
-    hands: room.hands.map((h,i)=>i===room.mySeat ? h : h.length),
+    hands: room.hands.map((hand, i) => i === seat ? hand : hand.length),
+    hand: room.hands[seat] || [],
     trick: room.trick,
     tricksWon: room.tricksWon,
     score: room.score,
     round: room.round,
-    host: room.host,
-    mySeat: room.mySeat,
-    message: room.message
+    message: room.message,
+    lastTrick: room.lastTrick || []
   };
 }
 function emitRoom(room) {
-  room.players.forEach((p, seat) => {
-    if (p.socketId) io.to(p.socketId).emit("state", {...publicState({...room,mySeat:seat}), hand:room.hands[seat] || []});
+  room.players.forEach((player, seat) => {
+    if (player && player.socketId) {
+      io.to(player.socketId).emit("state", stateFor(room, seat));
+    }
   });
 }
-function nextSeat(seat) { return (seat+1)%4; }
+function sendError(socket, message) {
+  socket.emit("error-message", message);
+}
+function findPlayer(socket) {
+  const code = socket.data.room;
+  const seat = socket.data.seat;
+  const room = code && rooms.get(code);
+  if (!room || seat === undefined || !room.players[seat]) return null;
+  return { room, seat, player: room.players[seat] };
+}
 function startRound(room) {
-  const deck=shuffledDeck();
-  room.hands=[[],[],[],[]];
-  // 13 cards per player; first 5 are dealt in batches, then remaining cards.
-  for(let i=0;i<52;i++) room.hands[i%4].push(deck[i]);
-  room.hands.forEach(h=>h.sort((a,b)=>suits.indexOf(a.suit)-suits.indexOf(b.suit) || rankValue[a.rank]-rankValue[b.rank]));
-  room.trump=null;
-  room.trick=[];
-  room.tricksWon=[0,0];
-  room.phase="choose-trump";
-  room.turn=room.dealer;
-  room.round++;
-  room.message=`نوبت ${room.players[room.turn].name} است تا حکم را انتخاب کند.`;
+  const deck = shuffledDeck();
+  room.hands = [[], [], [], []];
+  deck.forEach((card, index) => room.hands[index % 4].push(card));
+  room.hands.forEach(hand => hand.sort((a, b) =>
+    SUITS.indexOf(a.suit) - SUITS.indexOf(b.suit) || VALUE[a.rank] - VALUE[b.rank]
+  ));
+  room.trump = null;
+  room.trick = [];
+  room.lastTrick = [];
+  room.tricksWon = [0, 0];
+  room.phase = "choose-trump";
+  room.turn = room.hakem;
+  room.round += 1;
+  room.message = `نوبت ${room.players[room.hakem].name} است تا حکم را انتخاب کند.`;
+}
+function cardStrength(card, lead, trump) {
+  if (card.suit === trump) return 200 + VALUE[card.rank];
+  if (card.suit === lead) return 100 + VALUE[card.rank];
+  return VALUE[card.rank];
 }
 function finishTrick(room) {
-  const lead=room.trick[0].card.suit;
-  let winning=room.trick[0];
-  for(const play of room.trick.slice(1)) {
-    const a=play.card, b=winning.card;
-    const aTrump=a.suit===room.trump, bTrump=b.suit===room.trump;
-    if ((aTrump&&!bTrump) || (aTrump===bTrump && a.suit===lead && b.suit===lead && rankValue[a.rank]>rankValue[b.rank])) winning=play;
-    else if (aTrump && bTrump && rankValue[a.rank]>rankValue[b.rank]) winning=play;
+  const lead = room.trick[0].card.suit;
+  let winner = room.trick[0];
+  for (const play of room.trick.slice(1)) {
+    if (cardStrength(play.card, lead, room.trump) > cardStrength(winner.card, lead, room.trump)) {
+      winner = play;
+    }
   }
-  const team=winning.seat%2;
-  room.tricksWon[team]++;
-  room.turn=winning.seat;
-  room.lastTrick=room.trick;
-  room.trick=[];
-  if(room.tricksWon[0]>=7 || room.tricksWon[1]>=7 || room.hands.every(h=>h.length===0)) {
-    const won=room.tricksWon[0]>room.tricksWon[1]?0:1;
-    room.score[won]++;
-    room.phase="round-over";
-    room.message=`تیم ${won===0?"شمال-جنوب":"شرق-غرب"} این دست را برد!`;
+  const winningTeam = teamOf(winner.seat);
+  room.tricksWon[winningTeam] += 1;
+  room.lastTrick = room.trick.slice();
+  room.trick = [];
+  room.turn = winner.seat;
+
+  if (room.tricksWon[0] >= 7 || room.tricksWon[1] >= 7 ||
+      room.hands.every(hand => hand.length === 0)) {
+    const won = room.tricksWon[0] > room.tricksWon[1] ? 0 : 1;
+    room.score[won] += 1;
+    room.phase = "round-over";
+    room.winningTeam = won;
+    room.message = `تیم ${won === 0 ? "شمال و جنوب" : "شرق و غرب"} این دست را برد!`;
   } else {
-    room.message=`تیم ${team===0?"شمال-جنوب":"شرق-غرب"} این دور را برد.`;
+    room.message = `تیم ${winningTeam === 0 ? "شمال و جنوب" : "شرق و غرب"} این دور را برد.`;
   }
 }
+function attachSocket(socket, room, seat) {
+  socket.join(room.code);
+  socket.data.room = room.code;
+  socket.data.seat = seat;
+  room.players[seat].socketId = socket.id;
+  emitRoom(room);
+}
+
 io.on("connection", socket => {
-  socket.on("create-room", ({name}) => {
-    let code=roomCode(); while(rooms.has(code)) code=roomCode();
-    const room={code,players:[{name:(name||"بازیکن").slice(0,18),socketId:socket.id}],host:socket.id,
-      phase:"waiting",dealer:0,turn:0,trump:null,hands:[[],[],[],[]],trick:[],tricksWon:[0,0],score:[0,0],round:0,message:"منتظر ورود سه بازیکن دیگر..."};
-    rooms.set(code,room); socket.join(code); socket.data.room=code; socket.data.seat=0;
-    emitRoom(room);
+  console.log("PLAYER CONNECTED:", socket.id);
+
+  socket.on("create-room", payload => {
+    const code = makeCode();
+    const player = { name: safeName(payload && payload.name), token: makeToken(), socketId: socket.id };
+    const room = {
+      code, players: [player, null, null, null], host: socket.id,
+      phase: "waiting", hakem: 0, turn: 0, trump: null,
+      hands: [[], [], [], []], trick: [], lastTrick: [],
+      tricksWon: [0, 0], score: [0, 0], round: 0,
+      message: "منتظر ورود سه بازیکن دیگر هستیم.",
+      createdAt: Date.now()
+    };
+    rooms.set(code, room);
+    socket.emit("created", { code, token: player.token, seat: 0 });
+    attachSocket(socket, room, 0);
+    console.log("ROOM CREATED:", code);
   });
-  socket.on("join-room", ({code,name}) => {
-    code=(code||"").trim().toUpperCase();
-    const room=rooms.get(code);
-    if(!room) return socket.emit("error-message","اتاق پیدا نشد.");
-    if(room.phase!=="waiting" || room.players.length>=4) return socket.emit("error-message","این اتاق پر است یا بازی شروع شده.");
-    const seat=room.players.length;
-    room.players.push({name:(name||"بازیکن").slice(0,18),socketId:socket.id});
-    socket.join(code); socket.data.room=code; socket.data.seat=seat;
-    if(room.players.length===4) {
-      room.dealer=Math.floor(Math.random()*4);
+
+  socket.on("join-room", payload => {
+    const code = String(payload && payload.code || "").trim().toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return sendError(socket, "اتاق پیدا نشد. کد را بررسی کن.");
+    if (room.phase !== "waiting") return sendError(socket, "بازی شروع شده و اتاق جا ندارد.");
+    const seat = room.players.findIndex(p => p === null);
+    if (seat < 0) return sendError(socket, "ظرفیت اتاق تکمیل است.");
+    const player = { name: safeName(payload && payload.name), token: makeToken(), socketId: socket.id };
+    room.players[seat] = player;
+    attachSocket(socket, room, seat);
+    socket.emit("joined", { code, token: player.token, seat });
+    const count = room.players.filter(Boolean).length;
+    if (count === 4) {
+      room.hakem = 0;
       startRound(room);
-    } else room.message=`${4-room.players.length} جای خالی باقی مانده است.`;
-    emitRoom(room);
+      emitRoom(room);
+    } else {
+      room.message = `${4 - count} جای خالی باقی مانده است.`;
+      emitRoom(room);
+    }
+    console.log("PLAYER JOINED:", code, seat);
   });
+
+  socket.on("resume-player", payload => {
+    const token = String(payload && payload.token || "");
+    if (!token) return;
+    for (const room of rooms.values()) {
+      const seat = room.players.findIndex(p => p && p.token === token);
+      if (seat !== -1) {
+        const oldSocketId = room.players[seat].socketId;
+        if (oldSocketId && oldSocketId !== socket.id) {
+          const oldSocket = io.sockets.sockets.get(oldSocketId);
+          if (oldSocket) oldSocket.disconnect(true);
+        }
+        attachSocket(socket, room, seat);
+        socket.emit("resumed", { code: room.code, seat });
+        console.log("PLAYER RESUMED:", room.code, seat);
+        return;
+      }
+    }
+    socket.emit("resume-failed");
+  });
+
   socket.on("choose-trump", suit => {
-    const room=rooms.get(socket.data.room), seat=socket.data.seat;
-    if(!room || room.phase!=="choose-trump" || seat!==room.turn || !suits.includes(suit)) return;
-    room.trump=suit; room.phase="playing"; room.turn=seat;
-    room.message=`حکم ${suit} انتخاب شد. ${room.players[seat].name} شروع می‌کند.`;
+    const found = findPlayer(socket);
+    if (!found) return sendError(socket, "ابتدا وارد یک اتاق شو.");
+    const { room, seat } = found;
+    if (room.phase !== "choose-trump" || seat !== room.hakem || seat !== room.turn) {
+      return sendError(socket, "فعلاً نوبت انتخاب حکم تو نیست.");
+    }
+    if (!SUITS.includes(suit)) return sendError(socket, "خال انتخاب‌شده معتبر نیست.");
+    room.trump = suit;
+    room.phase = "playing";
+    room.turn = room.hakem;
+    room.message = `حکم ${suit} انتخاب شد. ${room.players[room.turn].name} شروع می‌کند.`;
     emitRoom(room);
   });
-  socket.on("play-card", id => {
-    const room=rooms.get(socket.data.room), seat=socket.data.seat;
-    if(!room || room.phase!=="playing" || seat!==room.turn) return;
-    const hand=room.hands[seat], idx=hand.findIndex(c=>c.id===id);
-    if(idx<0) return;
-    const card=hand[idx], lead=room.trick[0]?.card.suit;
-    if(lead && card.suit!==lead && hand.some(c=>c.suit===lead)) return socket.emit("error-message","باید از همان خالِ شروع‌شده بازی کنی.");
-    hand.splice(idx,1);
-    room.trick.push({seat,card});
-    if(room.trick.length===4) finishTrick(room);
-    else room.turn=nextSeat(seat);
+
+  socket.on("play-card", cardId => {
+    const found = findPlayer(socket);
+    if (!found) return sendError(socket, "اتصال اتاق پیدا نشد.");
+    const { room, seat } = found;
+    if (room.phase !== "playing") return sendError(socket, "در حال حاضر بازی در جریان نیست.");
+    if (seat !== room.turn) return sendError(socket, "هنوز نوبت تو نیست.");
+    const hand = room.hands[seat];
+    const index = hand.findIndex(card => card.id === cardId);
+    if (index < 0) return sendError(socket, "این کارت در دست تو نیست.");
+    const card = hand[index];
+    const leadSuit = room.trick.length ? room.trick[0].card.suit : null;
+    if (leadSuit && card.suit !== leadSuit && hand.some(c => c.suit === leadSuit)) {
+      return sendError(socket, "باید از همان خالی که شروع شده کارت بیندازی.");
+    }
+    hand.splice(index, 1);
+    room.trick.push({ seat, card });
+    if (room.trick.length === 4) {
+      finishTrick(room);
+    } else {
+      room.turn = (seat + 1) % 4;
+      room.message = `نوبت ${room.players[room.turn].name} است.`;
+    }
     emitRoom(room);
   });
+
   socket.on("next-round", () => {
-    const room=rooms.get(socket.data.room), seat=socket.data.seat;
-    if(!room || room.phase!=="round-over" || seat!==room.dealer) return;
-    room.dealer=nextSeat(room.dealer); startRound(room); emitRoom(room);
-  });
-  socket.on("disconnect", () => {
-    const room=rooms.get(socket.data.room); if(!room) return;
-    const p=room.players[socket.data.seat]; if(p) p.socketId=null;
-    room.message="یک بازیکن قطع شد. اگر دوباره وصل شود، می‌تواند وارد اتاق تازه شود.";
+    const found = findPlayer(socket);
+    if (!found) return sendError(socket, "اتصال اتاق پیدا نشد.");
+    const { room } = found;
+    if (room.phase !== "round-over") return;
+    room.hakem = room.turn;
+    startRound(room);
     emitRoom(room);
-    setTimeout(()=>{ if(room.players.every(p=>!p.socketId)) rooms.delete(room.code); }, 60000);
+  });
+
+  socket.on("disconnect", reason => {
+    const found = findPlayer(socket);
+    if (!found) return;
+    const { room, seat, player } = found;
+    if (player.socketId === socket.id) player.socketId = null;
+    room.message = `${player.name} قطع شد؛ می‌تواند با همان گوشی دوباره وصل شود.`;
+    emitRoom(room);
+    console.log("PLAYER DISCONNECTED:", socket.id, reason);
+    setTimeout(() => {
+      const current = rooms.get(room.code);
+      if (current && current.players.every(p => !p || !p.socketId)) {
+        rooms.delete(room.code);
+        console.log("ROOM REMOVED:", room.code);
+      }
+    }, 10 * 60 * 1000);
   });
 });
-const PORT=process.env.PORT||3000;
-server.listen(PORT,()=>console.log(`Hokm Online running on port ${PORT}`));
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`Hokm Online listening on ${PORT}`);
+});

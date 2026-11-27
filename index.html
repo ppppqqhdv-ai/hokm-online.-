@@ -1,40 +1,84 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>حکم آنلاین</title><link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <meta name="theme-color" content="#10231f">
+  <title>حکم آنلاین</title>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="ambient"></div>
-<header><div class="brand"><span class="brand-mark">♠</span><div><b>حُکم</b><small>HOKM ONLINE</small></div></div><div class="online"><i></i> آنلاین</div></header>
-<main>
-<section id="lobby" class="panel lobby">
-  <div class="eyebrow">بازی کارتی چهار نفره</div><h1>یه دست <em>حکم؟</em></h1>
-  <p class="intro">اتاق بساز، کد رو برای دوستات بفرست و چهارتایی بازی کن.</p>
-  <label for="playerName">اسم بازیکن</label><input id="playerName" maxlength="18" placeholder="مثلاً آرتین">
-  <div class="actions"><button id="createBtn" class="primary">＋ ساخت اتاق جدید</button><div class="or">یا</div>
-  <div class="join-row"><input id="roomCode" maxlength="6" placeholder="کد اتاق"><button id="joinBtn" class="secondary">ورود به اتاق</button></div></div>
-  <div class="notice">برای شروع، هر چهار بازیکن باید وارد اتاق شوند.</div>
-</section>
-<section id="waiting" class="panel waiting hidden">
-  <div class="eyebrow">اتاق خصوصی</div><h2>منتظر بازیکن‌ها...</h2><div class="code-box"><span id="roomCodeText">------</span><button id="copyBtn">کپی کد</button></div>
-  <div id="playersWaiting" class="players-wait"></div><p id="waitMessage"></p><button id="backBtn" class="text-btn">بازگشت</button>
-</section>
-<section id="game" class="game hidden">
-  <div class="game-top"><div><span class="eyebrow">اتاق</span><b id="gameCode"></b></div><div class="score"><span>شمال-جنوب <b id="score0">0</b></span><span>شرق-غرب <b id="score1">0</b></span></div></div>
-  <div class="table">
-    <div class="player p-top"><span class="avatar">♟</span><div><b id="name2">بازیکن ۳</b><small id="count2">۱۳ کارت</small></div></div>
-    <div class="player p-left"><span class="avatar">♟</span><div><b id="name3">بازیکن ۴</b><small id="count3">۱۳ کارت</small></div></div>
-    <div class="player p-right"><span class="avatar">♟</span><div><b id="name1">بازیکن ۲</b><small id="count1">۱۳ کارت</small></div></div>
-    <div class="center-table"><div class="trump" id="trumpBadge">حکم ؟</div><div class="trick" id="trick"></div><div id="gameMessage" class="game-message">در انتظار...</div></div>
-    <div class="player p-bottom"><span class="avatar">♟</span><div><b id="name0">شما</b><small id="count0">۱۳ کارت</small></div><span id="turnBadge" class="turn-badge"></span></div>
-  </div>
-  <div id="chooseTrump" class="choose hidden"><span>حاکمی؛ حکم رو انتخاب کن:</span><div class="suits"><button data-suit="♠">♠</button><button data-suit="♥">♥</button><button data-suit="♦">♦</button><button data-suit="♣">♣</button></div></div>
-  <div class="hand-wrap"><div class="hand-title">کارت‌های شما <small>برای بازی روی کارت بزن</small></div><div id="hand" class="hand"></div></div>
-  <div id="roundOver" class="round-over hidden"><b id="roundResult"></b><button id="nextRound" class="primary">دست بعدی</button></div>
-</section>
-<div id="toast" class="toast hidden"></div>
-</main>
-<footer>HOKM ONLINE <span>•</span> نسخه آزمایشی</footer>
-<script src="/socket.io/socket.io.js"></script><script src="app.js"></script>
-</body></html>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon">♠</span><div><b>حکم آنلاین</b><small>بازی چهارنفره با دوستان</small></div></div>
+    <div id="connection" class="connection"><i></i><span>در حال اتصال...</span></div>
+  </header>
+
+  <main>
+    <section id="lobby" class="panel lobby">
+      <div class="hero-mark">♠ ♥ ♦ ♣</div>
+      <h1>آماده‌ای حکم بازی کنیم؟</h1>
+      <p class="muted">یک اتاق بساز یا با کد دوستت وارد بازی شو.</p>
+      <label for="playerName">نام بازیکن</label>
+      <input id="playerName" maxlength="18" placeholder="نامت را وارد کن" autocomplete="nickname">
+      <button id="createBtn" class="primary">ساخت اتاق جدید</button>
+      <div class="divider"><span>یا</span></div>
+      <label for="roomCode">کد اتاق</label>
+      <input id="roomCode" maxlength="6" placeholder="مثلاً A1B2C3" dir="ltr" class="code-input">
+      <button id="joinBtn" class="secondary">ورود به اتاق</button>
+      <p class="hint">برای شروع بازی به ۴ بازیکن نیاز است.</p>
+    </section>
+
+    <section id="waiting" class="panel hidden">
+      <div class="section-head"><div><h2>اتاق انتظار</h2><p class="muted">کد را برای دوستانت بفرست.</p></div><span class="pill">در انتظار</span></div>
+      <div class="room-code"><span id="roomCodeText">------</span><button id="copyBtn" class="small-btn">کپی کد</button></div>
+      <div id="playersWaiting" class="waiting-list"></div>
+      <p id="waitMessage" class="status-message"></p>
+      <button id="backBtn" class="secondary">بازگشت به صفحه اصلی</button>
+    </section>
+
+    <section id="game" class="game hidden">
+      <div class="game-top">
+        <div><span class="muted">اتاق</span><b id="gameCode">------</b></div>
+        <div class="scoreboard">
+          <div><small>شمال-جنوب</small><b id="score0">0</b></div>
+          <div><small>شرق-غرب</small><b id="score1">0</b></div>
+        </div>
+        <div class="trump-pill" id="trumpBadge">حکم ؟</div>
+      </div>
+
+      <div class="table-wrap">
+        <div class="player-slot north" id="slot2"><b id="name2">بازیکن شمال</b><small id="count2">13 کارت</small></div>
+        <div class="player-slot west" id="slot1"><b id="name1">بازیکن غرب</b><small id="count1">13 کارت</small></div>
+        <div class="player-slot east" id="slot3"><b id="name3">بازیکن شرق</b><small id="count3">13 کارت</small></div>
+        <div class="player-slot south" id="slot0"><b id="name0">شما</b><small id="count0">13 کارت</small></div>
+        <div class="table-center">
+          <div class="table-logo">حکم</div>
+          <div id="trick" class="trick"></div>
+          <div id="turnBadge" class="turn-badge"></div>
+        </div>
+      </div>
+
+      <div id="gameMessage" class="status-message"></div>
+      <div id="chooseTrump" class="choose-box hidden">
+        <h3>حکم را انتخاب کن</h3>
+        <div class="suit-buttons">
+          <button data-suit="♠">♠ پیک</button>
+          <button data-suit="♥" class="red">♥ دل</button>
+          <button data-suit="♦" class="red">♦ خشت</button>
+          <button data-suit="♣">♣ گشنیز</button>
+        </div>
+      </div>
+      <div id="roundOver" class="round-over hidden">
+        <b id="roundResult">نتیجه دست</b>
+        <button id="nextRound" class="primary">شروع دست بعدی</button>
+      </div>
+      <div class="hand-heading"><b>کارت‌های تو</b><small>برای بازی، یک کارت را انتخاب کن.</small></div>
+      <div id="hand" class="hand"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
