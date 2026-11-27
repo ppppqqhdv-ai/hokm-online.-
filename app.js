@@ -1,5 +1,5 @@
 
-const socket=io();
+const socket=io(window.location.origin);
 
 socket.on("connect",()=>toast("اتصال به سرور برقرار شد."));
 socket.on("disconnect",()=>toast("اتصال به سرور قطع شد."));
