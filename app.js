@@ -12,7 +12,6 @@ $("createBtn").onclick=()=>socket.emit("create-room",{name:name()});
 $("joinBtn").onclick=()=>socket.emit("join-room",{code:$("roomCode").value,name:name()});
 $("copyBtn").onclick=async()=>{try{await navigator.clipboard.writeText(state.code);toast("کد اتاق کپی شد.");}catch(e){toast("کد اتاق: "+state.code)}};
 $("backBtn").onclick=()=>show("lobby");
-$("suits").onclick=()=>{};
 document.querySelectorAll("[data-suit]").forEach(b=>b.onclick=()=>socket.emit("choose-trump",b.dataset.suit));
 $("nextRound").onclick=()=>socket.emit("next-round");
 socket.on("error-message",toast);
