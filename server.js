@@ -6,7 +6,15 @@ const crypto = require("crypto");
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  transports: ["polling", "websocket"],
+  pingTimeout: 30000,
+  pingInterval: 25000,
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
+});
 app.use(express.static(__dirname));
 
 const rooms = new Map();
